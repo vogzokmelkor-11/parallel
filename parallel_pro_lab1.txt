@@ -1,0 +1,297 @@
+### Prerequisites
+To run these programs, you need a Linux/Unix environment (like Ubuntu, macOS, or a virtual machine) with a GCC compiler installed.
+1.  Save the code in a file with a `.c` extension (e.g., `q1.c`).
+2.  Compile it using: `gcc filename.c -o outputname`
+3.  Run it using: `./outputname`
+
+---
+
+### 1. Single Child Process (Parent & Child IDs)
+
+**Objective:** Create a child process and print the Process IDs (PID) and Parent Process IDs (PPID).
+
+**Logic:**
+1.  Include necessary headers (`<unistd.h>` for `fork()`, `<sys/types.h>` for PID types).
+2.  Call `fork()`. This splits the program into two processes.
+3.  `fork()` returns:
+    *   **Negative number:** Fork failed.
+    *   **0:** We are currently in the **Child** process.
+    *   **Positive number:** We are in the **Parent** process (this number is the PID of the child).
+
+**Code:**
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/types.h>
+
+int main() {
+    pid_t pid;
+
+    // Create a child process
+    pid = fork();
+
+    if (pid < 0) {
+        // Error occurred
+        fprintf(stderr, "Fork failed\n");
+        return 1;
+    } else if (pid == 0) {
+        // Child process
+        printf("I am the Child process.\n");
+        printf("Child PID: %d\n", getpid());   // Get own ID
+        printf("Child PPID: %d\n", getppid()); // Get parent ID
+    } else {
+        // Parent process
+        // wait(NULL) ensures parent waits for child to finish (join)
+        wait(NULL); 
+        printf("\nI am the Parent process.\n");
+        printf("Parent PID: %d\n", getpid());
+        printf("Parent PPID: %d\n", getppid());
+        printf("Child's PID (returned by fork): %d\n", pid);
+    }
+
+    return 0;
+}
+```
+
+---
+
+### 2. Multiple Child Processes using `for` loop
+
+**Objective:** Create multiple children from a single parent using a loop.
+
+**Logic:**
+1.  We use a `for` loop to run `fork()` multiple times.
+2.  **Crucial Logic:** After the `fork()`, the **child** must `break` out of the loop (or exit). If the child continues the loop, it will create its own children (grandchildren), creating an exponential explosion of processes.
+
+**Code:**
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main() {
+    pid_t pid;
+    int n = 3; // Number of child processes to create
+
+    for (int i = 0; i < n; i++) {
+        pid = fork();
+
+        if (pid < 0) {
+            printf("Fork failed\n");
+            return 1;
+        }
+        
+        if (pid == 0) {
+            // --- CHILD PROCESS ---
+            printf("Child process #%d with PID: %d\n", i+1, getpid());
+            // Exit the loop immediately so the child doesn't fork further
+            _exit(0); 
+        }
+        // --- PARENT PROCESS ---
+        // The parent continues the loop to create the next child
+    }
+
+    // Parent waits for all children to finish
+    for (int i = 0; i < n; i++) {
+        wait(NULL);
+    }
+
+    printf("All children have finished. Parent exiting.\n");
+    return 0;
+}
+```
+
+---
+
+### 3. Creating Children using a User Defined Function
+
+**Objective:** Create a function `createChild()` and call it from `main`.
+
+**Logic:**
+1.  Define a function `void createChild()`.
+2.  Inside the function, call `fork()`.
+3.  Similar to the previous tasks, distinguish between parent and child logic inside the function.
+
+**Code:**
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+void createChild() {
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        printf("Child created via function. PID: %d\n", getpid());
+        _exit(0); // Child finishes
+    } else if (pid > 0) {
+        printf("Parent (in function) created child with PID: %d\n", pid);
+    } else {
+        printf("Fork failed\n");
+    }
+}
+
+int main() {
+    printf("Main process started. PID: %d\n", getpid());
+
+    // Call the function twice to create two children
+    createChild();
+    createChild();
+
+    // Wait for both children
+    wait(NULL);
+    wait(NULL);
+
+    printf("Main process finished.\n");
+    return 0;
+}
+```
+
+---
+
+### 4. Calculation using Fork-Join
+
+**Objective:** Calculate variables $a, b, z, c$ as defined ($a=1+2, b=4*5, z=a*2, c=a+b+z$) using separate processes.
+
+**Logic:**
+Since processes do not share variables by default (Copy-on-Write), we cannot have the parent calculate 'a' and simply pass the value to the child. For this practical, the standard approach is:
+1.  Parent calculates base values or handles flow.
+2.  Child performs the full calculation logic and prints the result.
+3.  Parent waits for the child (Join).
+
+**Code:**
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main() {
+    pid_t pid;
+    int a, b, z, c;
+
+    pid = fork();
+
+    if (pid == 0) {
+        // Child Process
+        a = 1 + 2;
+        b = 4 * 5;
+        z = a * 2;
+        c = a + b + z;
+
+        printf("Child Process Calculations:\n");
+        printf("a = %d\n", a);
+        printf("b = %d\n", b);
+        printf("z = %d\n", z);
+        printf("Final c = %d\n", c);
+        
+        _exit(0);
+    } else if (pid > 0) {
+        // Parent Process
+        wait(NULL); // Wait for child to finish calculation
+        printf("Parent process: Child calculation is complete.\n");
+    }
+
+    return 0;
+}
+```
+
+---
+
+### 5. Addition of Two Arrays (Parallel Work)
+
+**Objective:** Add two arrays $a$ and $b$ into result $c$ using `fork()`.
+
+**Logic:**
+To demonstrate parallelism, we will split the work:
+1.  The **Parent** process will calculate the sum for the first half of the array.
+2.  The **Child** process will calculate the sum for the second half of the array.
+3.  Both will print their respective parts.
+
+**Code:**
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main() {
+    int a[] = {1, 2, 3, 5};
+    int b[] = {7, 8, 9, 7};
+    int c[4]; // Result array
+    int n = 4; // Size of array
+    pid_t pid;
+
+    pid = fork();
+
+    if (pid == 0) {
+        // --- CHILD PROCESS ---
+        // Calculates the second half (indices 2 to 3)
+        printf("Child calculating last half:\n");
+        for (int i = n/2; i < n; i++) {
+            c[i] = a[i] + b[i];
+            printf("c[%d] = %d\n", i, c[i]);
+        }
+        _exit(0);
+    } else if (pid > 0) {
+        // --- PARENT PROCESS ---
+        // Calculates the first half (indices 0 to 1)
+        printf("Parent calculating first half:\n");
+        for (int i = 0; i < n/2; i++) {
+            c[i] = a[i] + b[i];
+            printf("c[%d] = %d\n", i, c[i]);
+        }
+        
+        wait(NULL); // Wait for child to finish
+        printf("Parent: Addition complete.\n");
+    }
+
+    return 0;
+}
+```
+
+---
+
+### 6. Printing Arrays in Separate Processes
+
+**Objective:** Print array `a` in one process and array `b` in another.
+
+**Logic:**
+1.  Initialize two arrays.
+2.  Call `fork()`.
+3.  If `pid == 0` (Child), print Array A.
+4.  If `pid > 0` (Parent), print Array B.
+
+**Code:**
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main() {
+    int a[] = {10, 20, 30};
+    int b[] = {40, 50, 60};
+    int size = 3;
+    pid_t pid;
+
+    pid = fork();
+
+    if (pid == 0) {
+        // Child Process prints Array A
+        printf("Child Process printing Array A: ");
+        for (int i = 0; i < size; i++) {
+            printf("%d ", a[i]);
+        }
+        printf("\n");
+        _exit(0);
+    } else if (pid > 0) {
+        // Parent Process prints Array B
+        wait(NULL); // Wait ensures orderly execution (optional but good practice)
+        printf("Parent Process printing Array B: ");
+        for (int i = 0; i < size; i++) {
+            printf("%d ", b[i]);
+        }
+        printf("\n");
+    }
+
+    return 0;
+}
+```
