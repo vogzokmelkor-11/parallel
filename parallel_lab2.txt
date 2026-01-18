@@ -1,0 +1,339 @@
+**Important Note on Compilation:**
+To compile OpenMP programs, you must add the `-fopenmp` flag.
+*   Compile: `gcc openmp_code.c -o openmp_code -fopenmp`
+*   Run: `./openmp_code`
+
+**Note on Memory:**
+These programs define an array with 1 billion elements.
+1 billion `int` elements $\approx$ 4 GB of RAM.
+*   If you are on a machine with less than 6-8 GB of RAM, this might crash (Segmentation Fault). If this happens, reduce the `N` value (e.g., to `100000000`) for testing.
+
+---
+
+### 1. Serial Code (Baseline)
+
+**Objective:**
+1. Define an array with 1,000,000,000 elements.
+2. Populate it (values 0 to 999,999,999).
+3. Calculate the sum.
+4. Measure the time.
+
+**Code:**
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/time.h>
+
+// Function to get current time in microseconds
+long long get_time_us() {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (long long)tv.tv_sec * 1000000 + tv.tv_usec;
+}
+
+int main() {
+    // 1. Define size and allocate memory dynamically (malloc is safer than declaring int a[1000000000] directly)
+    long long N = 1000000000;
+    int *array = (int *)malloc(N * sizeof(int));
+    
+    if (array == NULL) {
+        printf("Memory allocation failed. Try reducing N.\n");
+        return 1;
+    }
+
+    printf("Populating array (Serial)...\n");
+    // 2. Populate the array
+    for (long long i = 0; i < N; i++) {
+        array[i] = i;
+    }
+
+    long long sum = 0;
+    long long start_time = get_time_us();
+
+    // 3. Calculate the sum
+    printf("Calculating sum (Serial)...\n");
+    for (long long i = 0; i < N; i++) {
+        sum += array[i];
+    }
+
+    long long end_time = get_time_us();
+
+    // 4. Measure and Output
+    printf("Sum: %lld\n", sum);
+    printf("Time taken: %lld microseconds (%.3f seconds)\n", 
+           (end_time - start_time), 
+           (end_time - start_time) / 1000000.0);
+
+    free(array); // Release memory
+    return 0;
+}
+```
+
+---
+
+### 2. Parallel Code using OpenMP
+
+**Objective:**
+Transform the code to use 4 threads.
+Use local sums for each thread and aggregate them.
+
+**Explanation of approach:**
+Instead of using the built-in `reduction` clause (which hides the logic), I will explicitly create an array `local_sums[4]` to satisfy the specific lab instructions ("Store local sum for each thread" and "Aggregate").
+
+**Code:**
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/time.h>
+#include <omp.h>
+
+long long get_time_us() {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (long long)tv.tv_sec * 1000000 + tv.tv_usec;
+}
+
+int main() {
+    long long N = 1000000000;
+    int *array = (int *)malloc(N * sizeof(int));
+
+    if (array == NULL) {
+        printf("Memory allocation failed.\n");
+        return 1;
+    }
+
+    // --- Step A & B: Populate (Can also be parallelized, but keeping serial for consistency with lab request focus) ---
+    printf("Populating array...\n");
+    for (long long i = 0; i < N; i++) {
+        array[i] = i;
+    }
+
+    long long start_time = get_time_us();
+
+    // --- Step C: Parallel Calculation ---
+    int num_threads = 4;
+    // c. Store local sum for each thread
+    long long local_sums[num_threads]; 
+    
+    // Initialize local sums
+    for(int i=0; i<num_threads; i++) local_sums[i] = 0;
+
+    // a & b. Use 4 threads and Parallelize the loop
+    #pragma omp parallel num_threads(num_threads)
+    {
+        // Determine which thread this is
+        int tid = omp_get_thread_num();
+        
+        // This loop is split automatically among the 4 threads by OpenMP
+        #pragma omp for
+        for (long long i = 0; i < N; i++) {
+            // Add to the specific local sum for this thread
+            // This avoids "Race Conditions" where threads overwrite each other's data
+            local_sums[tid] += array[i];
+        }
+    }
+
+    // --- Step D: Aggregate local sums to get final output ---
+    long long total_sum = 0;
+    for (int i = 0; i < num_threads; i++) {
+        total_sum += local_sums[i];
+    }
+
+    long long end_time = get_time_us();
+
+    printf("Sum: %lld\n", total_sum);
+    // --- Step E: Measure and evaluate ---
+    printf("Time taken (Parallel): %lld microseconds (%.3f seconds)\n", 
+           (end_time - start_time), 
+           (end_time - start_time) / 1000000.0);
+
+    free(array);
+    return 0;
+}
+```
+
+---
+
+### 3. Explanation of Performance Improvement
+
+**Step 1: Work Distribution (Parallelization)**
+In the serial code, a single CPU core performs all 1 billion additions sequentially. In the parallel code, we used `#pragma omp for` to split the loop iterations into chunks. With 4 threads, roughly 250 million iterations are assigned to each of the 4 available CPU cores. This allows the work to be done simultaneously.
+
+**Step 2: Avoiding Race Conditions (Local Sums)**
+If all four threads tried to add to a single global `total_sum` variable at the same time, a "race condition" would occur (two threads might read the same old value simultaneously, leading to lost data). Locking a variable slows the program down.
+Instead, we allocated `local_sums[4]`. Each thread only writes to its own index in this array. Since no other thread touches that index, they can write as fast as possible without interfering with each other.
+
+**Step 3: Aggregation**
+Once the heavy lifting (the 1 billion additions) is finished, the main thread simply adds up the 4 small numbers in `local_sums` to get the final result. This is negligible in terms of time.
+
+**Step 4: Performance Evaluation**
+You should observe that the Parallel execution time is approximately **1/4th** of the Serial execution time (assuming your computer has at least 4 physical cores and the memory bus isn't a bottleneck).
+*   **Speedup Factor** = Serial Time / Parallel Time.
+*   For example, if Serial takes 4.0 seconds and Parallel takes 1.1 seconds, the speedup is roughly 3.6x. The improvement isn't exactly 4x due to overhead (time taken to create threads and manage memory) and hardware limitations (memory bandwidth contention).
+
+
+
+
+Here are the step-by-step solutions, code, and explanations for the Parallel Programming assignment involving **OpenMP** and large array processing.
+
+### Prerequisites
+*   **Compiler:** You need a C compiler that supports OpenMP (like GCC).
+*   **Compilation:** You must compile with the `-fopenmp` flag.
+    *   Example: `gcc solution.c -o solution -fopenmp`
+*   **Memory Note:** These programs allocate an array of **1 Billion integers**. This requires approximately **4GB of RAM**. Ensure your computer has enough free memory, or the program will fail (segfault/NULL pointer).
+
+---
+
+### 1. Serial C Code (No Parallelism)
+
+**Task:** Create an array of 1 billion elements, populate it, sum it up, and measure the time sequentially.
+
+**Code:**
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <omp.h> // Used here specifically for high-precision wall-clock timing
+
+#define ARRAY_SIZE 1000000000
+
+int main() {
+    printf("Allocating memory for %d integers (approx 4GB)...\n", ARRAY_SIZE);
+    
+    // 1.a Define an array (Using malloc because stack cannot hold 4GB)
+    int *arr = (int*) malloc(ARRAY_SIZE * sizeof(int));
+    
+    // Check if memory allocation was successful
+    if (arr == NULL) {
+        printf("Memory allocation failed! You may not have enough RAM.\n");
+        return 1;
+    }
+
+    // 1.b Populate the array
+    printf("Populating array...\n");
+    for (int i = 0; i < ARRAY_SIZE; i++) {
+        arr[i] = 1; // Keeping value simple to prevent overflow issues logic, or use i
+    }
+
+    // 1.c & 1.d Calculate sum and Measure time
+    long long total_sum = 0; // Use long long to prevent overflow
+    double start_time, end_time;
+
+    printf("Calculating sum sequentially...\n");
+    
+    start_time = omp_get_wtime(); // Start Timer
+    
+    for (int i = 0; i < ARRAY_SIZE; i++) {
+        total_sum += arr[i];
+    }
+    
+    end_time = omp_get_wtime(); // Stop Timer
+
+    printf("Total Sum: %lld\n", total_sum);
+    printf("Time taken (Serial): %f seconds\n", end_time - start_time);
+
+    free(arr); // Clean up memory
+    return 0;
+}
+```
+
+---
+
+### 2. Parallel Code using OpenMP
+
+**Task:** Perform the same task using 4 threads, breaking the loop into chunks, storing local sums, and aggregating them.
+
+**Steps Implemented:**
+1.  **Thread Setup:** Use `omp_set_num_threads(4)` or clause `num_threads(4)`.
+2.  **Parallel Loop:** The `#pragma omp parallel for` automatically splits the loop iterations among threads.
+3.  **Local Sums:** Instead of writing to a single shared `total_sum` (which causes "Race Conditions"), we create an array `local_sums[4]`. Each thread writes to its own specific index in this array.
+4.  **Aggregation:** After the parallel threads finish, the "Master" thread sums up the 4 values in `local_sums`.
+
+**Code:**
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <omp.h>
+
+#define ARRAY_SIZE 1000000000
+#define NUM_THREADS 4
+
+int main() {
+    printf("Allocating memory for parallel processing...\n");
+    int *arr = (int*) malloc(ARRAY_SIZE * sizeof(int));
+    
+    if (arr == NULL) {
+        printf("Memory allocation failed!\n");
+        return 1;
+    }
+
+    // Populate array (We can parallelize this too, but prompt asks to parallelize calculation)
+    #pragma omp parallel for
+    for (int i = 0; i < ARRAY_SIZE; i++) {
+        arr[i] = 1; 
+    }
+
+    long long total_sum = 0;
+    // 2.c Store local sum for each thread
+    // We use an array to store partial results to avoid race conditions
+    // Padding is often used here to avoid 'False Sharing', but simplistic version:
+    long long local_sums[NUM_THREADS] = {0}; 
+
+    double start_time, end_time;
+
+    printf("Calculating sum with %d threads...\n", NUM_THREADS);
+    
+    start_time = omp_get_wtime();
+
+    // 2.a Use four threads
+    #pragma omp parallel num_threads(NUM_THREADS)
+    {
+        int thread_id = omp_get_thread_num();
+        
+        // 2.b Parallelize the for loop
+        // The 'nowait' is not strictly necessary here but good for manual reduction
+        #pragma omp for 
+        for (int i = 0; i < ARRAY_SIZE; i++) {
+            // Calculate into the specific slot for this thread
+            local_sums[thread_id] += arr[i];
+        }
+    } 
+    // End of parallel region
+
+    // 2.d Aggregate the local sum to get final output
+    for (int i = 0; i < NUM_THREADS; i++) {
+        total_sum += local_sums[i];
+    }
+
+    end_time = omp_get_wtime(); // 2.e Measure time
+
+    printf("Total Sum: %lld\n", total_sum);
+    printf("Time taken (Parallel): %f seconds\n", end_time - start_time);
+
+    free(arr);
+    return 0;
+}
+```
+
+---
+
+### 3. Explanation of Performance Improvements
+
+Here is the explanation of the steps taken to improve performance, suitable for your report:
+
+**1. Parallel Decomposition (Loop Splitting)**
+In the serial code, a single processor has to perform 1,000,000,000 additions one after another. In the OpenMP version, we used `#pragma omp parallel for`. This directive logically splits the loop iteration space. With 4 threads, OpenMP assigns approximately 250,000,000 iterations to each thread. Because modern CPUs have multiple cores, these 4 threads run **simultaneously** (simultaneously executing instructions), effectively dividing the workload by 4.
+
+**2. Reducing Data Dependencies (Local Sums)**
+A major bottleneck in parallel programming is shared memory access. If 4 threads tried to update a single variable (`total_sum`) at the same time, the program would produce incorrect results (Race Condition) or require locking (Mutex), which is very slow.
+*   **Improvement:** We created a `local_sums` array. Thread 0 only writes to `local_sums[0]`, Thread 1 to `local_sums[1]`, etc.
+*   **Result:** This allows threads to work entirely independently without waiting for each other or locking memory, maximizing CPU utilization.
+
+**3. Aggregation (Reduction)**
+Once the heavy lifting (adding 1 billion numbers) is done in parallel, the main thread performs a very cheap operation: adding up the 4 partial sums from the threads. This step ensures the final result is correct while keeping the serial portion of the code negligible compared to the parallel portion.
+
+**4. Performance Result (Amdahl's Law)**
+Ideally, using 4 threads would make the code 4x faster. In reality, we achieve slightly less than 4x speedup due to:
+*   **Overhead:** Creating threads and managing OpenMP takes a tiny amount of time.
+*   **Memory Bandwidth:** The CPU can calculate sums faster than the RAM can send the data to the processor. With 1 billion integers, the speed is limited by how fast the RAM can deliver data (Memory Bound), not just how fast the CPU calculates. However, parallel access still saturates the memory bus more efficiently than a single thread.
